@@ -54,7 +54,7 @@ from scanners.whois_scanner import WhoisScanner
 from scanners.origin_scanner import OriginIPFinder
 from scanners.jwt_scanner import JwtDecoder
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 # --- THE CORE SCANNER DICTIONARY ---
 ALL_SCANNERS = {

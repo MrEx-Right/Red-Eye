@@ -2,6 +2,25 @@
 
 All notable changes to the **Red Eye** project will be documented in this file.
 
+## [1.8.0] - 2026-12-04
+
+Modules now feed each other, and scans can be saved as JSON.
+
+### Added
+- **Shared scan context (`core/context.py`)**: Lookups that several modules need run once per scan and are shared: the reachable base URL, the index page, the JavaScript files it references, the crt.sh subdomain list and DoH answers. Each lookup runs on first demand, so **any `-m` selection works on its own**. `-m takeover` alone still enumerates subdomains for itself; `-m subdomain,takeover,origin` shares one crt.sh query. A module that gets cancelled never cancels a lookup the others are waiting for, and a failed DNS answer is retried instead of cached. Because many modules now depend on one base-URL probe and one index-page fetch, both retry once on a dropped connection or timeout, so one transient failure cannot mark the site unreachable for every web module.
+- **JSON report (`-o report.json`)**: A name ending in `.json` writes a machine-readable report: `findings[]` (severity, module, message; worst first), `modules.<name>` (status, severity, summary, duration and the full result data), the scan options and the scanner log. Proxy credentials are redacted and API keys are recorded only as "provided" flags. Any other file name still gets the plain-text report.
+- Offline tests for the context, module selection and the JSON report (`tests/test_pipeline.py`).
+
+### Changed
+- **Subdomain takeover** checks the subdomains found in Certificate Transparency logs as well as its 24 common prefixes (up to 600 hosts). If crt.sh is down it falls back to the prefixes and says so. The panel shows how many hosts were checked and where they came from.
+- **Origin IP finder** sweeps the CT-log subdomains as well as its leaky prefixes (up to 300 hosts). Because more hosts mean more servers holding a wildcard certificate, a bypass is now confirmed only when the candidate IP serves **the same page** as the CDN (same `<title>`, or a near-identical body), on top of the TLS and no-CDN-headers checks. Candidates are verified concurrently, and only when the target is behind a CDN.
+- **`js` and `jwt`** read the same downloaded JavaScript instead of crawling the site twice. **`tech`, `headers`, `cloud`, `email`, `origin`, `jwt`** reuse one index page fetch; `dir`, `backup`, `robots` and `waf` reuse one HTTPS/HTTP probe. `dns`, `origin` and `takeover` share DNS answers.
+- **Result rendering moved into the result classes** (`models/report.py`): each class has `lines(full)` for its panel and `summarize()` for its dashboard verdict and findings. The 300-line `if/elif` chains in `redeye.py` and `utils/ui.py` are gone; a new module needs a scanner, a result class and one registry line.
+- **Subdomain module** reports a failed crt.sh lookup as *Unknown* instead of "0 subdomains".
+
+### Fixed
+- The `headers` result stored the header-check functions in `missing_headers`, which made the result impossible to serialise. It now stores only the description and risk.
+
 ## [1.7.0] - 2026-10-24
 
 New terminal interface and logo, plus a reliability pass after a full audit. Many modules were silently reporting wrong results; every fix below is covered by the new offline test suite (`python -m unittest`).
