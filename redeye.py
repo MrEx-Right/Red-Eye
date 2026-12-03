@@ -3,6 +3,8 @@ import argparse
 import contextlib
 import io
 import sys
+import time
+from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -25,6 +27,7 @@ console = Console(file=sys.stdout)
 from core.context import ScanContext
 from models.report import ScanResult
 from utils.domain import normalize_target
+from utils.export import build_json_report, is_json_path, redact_proxy, write_json_report
 from utils.ui import ScanDashboard, collect_findings, findings_report, render_banner, render_findings, render_header
 
 # Importing our newly forged scanners!
@@ -152,6 +155,7 @@ async def run_engine(target: str, stealth: bool, output_file: Optional[str], sel
 
     # Executing the asynchronous tasks
     # return_exceptions=True: One failing scanner won't abort the others
+    started_at = datetime.now(timezone.utc)
     dashboard = ScanDashboard(module_names)
     tasks = [dashboard.track(m, scanner.execute()) for m, scanner in active_scanners]
 
@@ -196,12 +200,38 @@ async def run_engine(target: str, stealth: bool, output_file: Optional[str], sel
     finally:
         if output_file:
             log = scanner_log.getvalue()
-            if log:
-                full_report_text += "\nSCANNER LOG\n" + "=" * 50 + "\n" + log
             try:
-                with open(output_file, "w", encoding="utf-8") as f:
-                    f.write(full_report_text)
-                console.print(Text(f"✔ Full scan report saved to: {output_file}", style="bold green"))
+                if is_json_path(output_file):
+                    now = time.monotonic()
+                    report = build_json_report(
+                        version=VERSION,
+                        target=target,
+                        modules=module_names,
+                        results=results,
+                        durations={m: row.elapsed(now) for m, row in dashboard.rows.items()},
+                        findings=findings,
+                        options={
+                            "modules": module_names,
+                            "stealth": stealth,
+                            "delay": delay,
+                            "proxy": redact_proxy(proxy),
+                            "wordlist": wordlist,
+                            "github_token": bool(github_token),
+                            "shodan_key": bool(shodan_key),
+                        },
+                        started_at=started_at,
+                        finished_at=datetime.now(timezone.utc),
+                        log=log,
+                    )
+                    write_json_report(output_file, report)
+                    kind = "JSON report"
+                else:
+                    if log:
+                        full_report_text += "\nSCANNER LOG\n" + "=" * 50 + "\n" + log
+                    with open(output_file, "w", encoding="utf-8") as f:
+                        f.write(full_report_text)
+                    kind = "Full scan report"
+                console.print(Text(f"✔ {kind} saved to: {output_file}", style="bold green"))
             except Exception as e:
                 console.print(Text(f"✖ Could not save report. Error: {e}", style="bold red"))
 
@@ -243,7 +273,7 @@ def main():
     perf_group.add_argument("-d", "--delay", type=float, default=0.0, help="Delay between requests in seconds")
 
     out_group = parser.add_argument_group("Output Options")
-    out_group.add_argument("-o", "--output", help="Save the results to a text file")
+    out_group.add_argument("-o", "--output", help="Save the results to a file: plain text, or JSON when the name ends in .json")
     out_group.add_argument("-v", "--verbose", action="store_true", help="Show live scanner logs above the dashboard")
 
     args = parser.parse_args()
