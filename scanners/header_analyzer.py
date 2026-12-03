@@ -133,7 +133,8 @@ class HeaderAnalyzer(BaseScanner):
                 except Exception:
                     pass
             elif required:
-                result.missing_headers[header_name] = meta
+                # Only the data, never the check function: results must stay JSON-serialisable
+                result.missing_headers[header_name] = {"desc": meta["desc"], "risk": meta["risk"]}
 
         # --- Detect information disclosure headers ---
         for leak_header in INFO_LEAK_HEADERS:
