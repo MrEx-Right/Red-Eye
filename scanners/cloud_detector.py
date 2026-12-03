@@ -32,10 +32,8 @@ class CloudDetector(BaseScanner):
 
         async with AsyncClient(timeout=8, proxy=self.proxy) as client:
             # --- Phase 1: Header & Infrastructure Analysis ---
-            headers = None
-            base_url = await client.detect_base_url(self.target)
-            if base_url:
-                _, _, headers = await client.fetch(base_url, return_type="none")
+            page = await self.ctx.index_page()
+            headers = page.headers if page else None
 
             ptr_record = await self.get_reverse_dns(self.host)
 

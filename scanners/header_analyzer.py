@@ -1,8 +1,6 @@
-import asyncio
 from typing import Dict
 from core.base import BaseScanner
 from models.report import HeaderResult
-from utils.client import AsyncClient
 
 
 # Security headers and their recommended values/descriptions
@@ -92,23 +90,15 @@ class HeaderAnalyzer(BaseScanner):
         print(f"[*] HeaderAnalyzer: Fetching and analyzing security headers for {self.target}...")
 
         result = HeaderResult(target_domain=self.target)
-        client  = AsyncClient(timeout=10, proxy=self.proxy)
 
-        if self.delay > 0:
-            await asyncio.sleep(self.delay)
-
-        # Try HTTPS first, fall back to HTTP
-        for scheme in ("https", "http"):
-            url = f"{scheme}://{self.target}"
-            status, _, headers = await client.fetch(url, return_type="text")
-
-            if status not in (0, 408) and headers is not None:
-                result.url_scanned = url
-                result.reachable = True
-                break
-        else:
+        # HTTPS first, HTTP fallback — the shared index page already did both
+        page = await self.ctx.index_page()
+        if page is None or not page.reachable:
             print(f"[-] HeaderAnalyzer: Could not reach {self.target}.")
             return result
+        result.url_scanned = page.url
+        result.reachable = True
+        headers = page.headers
 
         # Normalize headers to a plain dict (case-insensitive comparison)
         raw_headers: Dict[str, str] = {}

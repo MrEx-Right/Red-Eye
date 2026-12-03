@@ -55,7 +55,7 @@ class DirScanner(BaseScanner):
         semaphore = asyncio.Semaphore(concurrency_limit)
 
         async with AsyncClient(timeout=5, proxy=self.proxy, limit=concurrency_limit) as client:
-            base_url = await client.detect_base_url(self.target)
+            base_url = await self.ctx.base_url()
             if not base_url:
                 print(f"[-] DirScanner: {self.target} is unreachable over HTTPS and HTTP. Skipping.")
                 return DirResult(target_domain=self.target, found_directories=[])

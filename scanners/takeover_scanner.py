@@ -2,9 +2,23 @@ import asyncio
 import random
 from typing import List, Optional, Tuple
 from core.base import BaseScanner
+from core.context import candidate_hosts
 from models.report import TakeoverResult
 from utils.client import AsyncClient
-from utils.dns import resolve
+from utils.domain import is_ip
+
+# The most common prefixes that companies point to 3rd party cloud services
+# and then forget to delete from their DNS records. Always checked, so the
+# sweep still works when the crt.sh lookup fails or finds nothing.
+COMMON_PREFIXES = [
+    "www", "blog", "shop", "dev", "docs", "help", "support", "api", "cdn",
+    "test", "staging", "beta", "info", "app", "mail", "forum", "news",
+    "admin", "portal", "status", "web", "promo", "campaign", "assets"
+]
+
+# Upper bound on hosts per scan: each costs a DoH query, so a domain with
+# thousands of CT entries must not turn into thousands of lookups.
+MAX_HOSTS = 600
 
 # service -> (CNAME suffixes that point at it, body signature of an unclaimed resource)
 # A signature only counts when the subdomain's CNAME really points at that
@@ -41,17 +55,18 @@ class TakeoverScanner(BaseScanner):
     third-party services (AWS S3, GitHub Pages, Heroku, Azure, etc.).
     Each candidate's CNAME is resolved first; only subdomains pointing at a
     known service are fingerprinted, against that service's own signature.
+
+    Candidates are the subdomains found in Certificate Transparency logs
+    (shared with the subdomain module) plus a list of common prefixes.
     """
     async def execute(self) -> TakeoverResult:
-        print(f"[*] TakeoverScanner: Hunting for dangling DNS and vulnerable CNAMEs on {self.zone}...")
+        if is_ip(self.host):
+            print("[-] TakeoverScanner: Target is an IP address — no subdomains to check.")
+            return TakeoverResult(target_domain=self.zone, vulnerable_subdomains=[])
 
-        # The most common prefixes that companies point to 3rd party cloud services
-        # and then forget to delete from their DNS records.
-        prefixes = [
-            "www", "blog", "shop", "dev", "docs", "help", "support", "api", "cdn",
-            "test", "staging", "beta", "info", "app", "mail", "forum", "news",
-            "admin", "portal", "status", "web", "promo", "campaign", "assets"
-        ]
+        print(f"[*] TakeoverScanner: Waiting for the subdomain list of {self.zone}...")
+        plan = candidate_hosts(await self.ctx.subdomains(), self.zone, COMMON_PREFIXES, MAX_HOSTS)
+        print(f"[*] TakeoverScanner: Hunting for dangling CNAMEs on {len(plan.hosts)} hosts ({plan.source})...")
 
         vulnerable_subs: List[str] = []
         checked_cnames = 0
@@ -59,8 +74,7 @@ class TakeoverScanner(BaseScanner):
 
         async with AsyncClient(timeout=8, proxy=self.proxy) as client:
 
-            async def check_takeover(prefix: str) -> Tuple[bool, Optional[str]]:
-                subdomain = f"{prefix}.{self.zone}"
+            async def check_takeover(subdomain: str) -> Tuple[bool, Optional[str]]:
                 async with semaphore:
                     # Tactical Delay / Ghost Mode integration
                     if self.delay > 0:
@@ -68,7 +82,7 @@ class TakeoverScanner(BaseScanner):
                     elif self.stealth:
                         await asyncio.sleep(random.uniform(0.5, 2.0))
 
-                    answer = await resolve(client, subdomain, "CNAME")
+                    answer = await self.ctx.resolve(client, subdomain, "CNAME")
                     if not answer or not answer.records:
                         return False, None
                     cname = answer.records[0]
@@ -77,7 +91,7 @@ class TakeoverScanner(BaseScanner):
                         return True, None
 
                     # Dangling: the CNAME target itself no longer exists
-                    target_answer = await resolve(client, cname, "A")
+                    target_answer = await self.ctx.resolve(client, cname, "A")
                     if target_answer is not None and target_answer.nxdomain and service in NXDOMAIN_CLAIMABLE:
                         return True, f"{subdomain} -> CNAME {cname} (NXDOMAIN) [{service} TAKEOVER POSSIBLE!]"
 
@@ -91,7 +105,7 @@ class TakeoverScanner(BaseScanner):
                         break
                     return True, None
 
-            outcomes = await asyncio.gather(*(check_takeover(p) for p in prefixes))
+            outcomes = await asyncio.gather(*(check_takeover(h) for h in plan.hosts))
 
         for has_cname, finding in outcomes:
             checked_cnames += int(has_cname)
@@ -109,5 +123,7 @@ class TakeoverScanner(BaseScanner):
         return TakeoverResult(
             target_domain=self.zone,
             vulnerable_subdomains=sorted(vulnerable_subs),
-            checked_cnames=checked_cnames
+            checked_cnames=checked_cnames,
+            hosts_checked=len(plan.hosts),
+            host_source=plan.source,
         )

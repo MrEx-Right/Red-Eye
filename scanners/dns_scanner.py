@@ -5,7 +5,6 @@ from typing import List, Optional, Tuple
 from core.base import BaseScanner
 from models.report import DnsResult
 from utils.client import AsyncClient, hackertarget_failed
-from utils.dns import resolve
 
 
 def analyze_spf(txt_records: List[str]) -> Tuple[List[str], List[str]]:
@@ -85,7 +84,7 @@ class DnsScanner(BaseScanner):
         _domainkey records are not mistaken for real selectors.
         """
         async def probe(selector: str) -> Optional[str]:
-            answer = await resolve(client, f"{selector}._domainkey.{self.zone}", "TXT")
+            answer = await self.ctx.resolve(client, f"{selector}._domainkey.{self.zone}", "TXT")
             if not answer:
                 return None
             return next((r for r in answer.records if "p=" in r), None)
@@ -131,7 +130,7 @@ class DnsScanner(BaseScanner):
             rtypes = ["A", "MX", "NS", "TXT", "CNAME", "CAA"]
             # A/CNAME describe the exact host scanned; the rest are zone records
             names = {"A": self.host, "CNAME": self.host}
-            answers = dict(zip(rtypes, await asyncio.gather(*(resolve(client, names.get(r, self.zone), r) for r in rtypes))))
+            answers = dict(zip(rtypes, await asyncio.gather(*(self.ctx.resolve(client, names.get(r, self.zone), r) for r in rtypes))))
 
             if answers["A"] is None and answers["TXT"] is None:
                 print("[-] DnsScanner: DNS-over-HTTPS resolvers unreachable. Skipping DNS checks.")
@@ -168,7 +167,7 @@ class DnsScanner(BaseScanner):
                 result.info.append("TXT lookup failed — SPF not evaluated.")
 
             # ── Step 3: DMARC Policy Check ───────────────────────────────────
-            dmarc = await resolve(client, f"_dmarc.{self.zone}", "TXT")
+            dmarc = await self.ctx.resolve(client, f"_dmarc.{self.zone}", "TXT")
             if dmarc is None:
                 result.info.append("DMARC lookup failed — policy not evaluated.")
             else:

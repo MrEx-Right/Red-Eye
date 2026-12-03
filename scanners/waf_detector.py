@@ -3,7 +3,6 @@ import re
 import sys
 from core.base import BaseScanner
 from models.report import WafResult
-from utils.client import AsyncClient
 
 class WafDetector(BaseScanner):
     """
@@ -14,7 +13,7 @@ class WafDetector(BaseScanner):
         print(f"[*] WafDetector: Running wafw00f for {self.target}...")
 
         # wafw00f does not fall back to plain HTTP on its own
-        url = await AsyncClient(timeout=8, proxy=self.proxy).detect_base_url(self.target) or f"https://{self.target}"
+        url = await self.ctx.base_url() or f"https://{self.target}"
 
         args = [url, "-a", "--no-colors", "-T", "15"]
         if self.proxy:

@@ -54,15 +54,20 @@ class EmailHarvester(BaseScanner):
         semaphore = asyncio.Semaphore(5)
 
         async with AsyncClient(timeout=10, proxy=self.proxy) as client:
-            base_url = await client.detect_base_url(self.target)
+            base_url = await self.ctx.base_url()
             if not base_url:
                 print(f"[-] EmailHarvester: {self.target} is unreachable over HTTPS and HTTP. Skipping.")
                 return EmailResult(target_domain=self.target, harvested_emails=[])
 
             async def scrape_page(path: str):
-                async with semaphore:
-                    url = f"{base_url}/{path.lstrip('/')}" if path else base_url
-                    status, data, _ = await client.fetch(url, return_type="text", max_bytes=2_000_000)
+                if not path.strip("/"):
+                    # The index page is already in the shared context
+                    page = await self.ctx.index_page()
+                    status, data = (page.status, page.text) if page else (0, None)
+                else:
+                    async with semaphore:
+                        url = f"{base_url}/{path.lstrip('/')}"
+                        status, data, _ = await client.fetch(url, return_type="text", max_bytes=2_000_000)
 
                 if status == 200 and data:
                     for match in email_pattern.findall(data):

@@ -22,6 +22,7 @@ from rich.text import Text
 # chatter (plain print calls) is captured with redirect_stdout.
 console = Console(file=sys.stdout)
 
+from core.context import ScanContext
 from models.report import ScanResult
 from utils.domain import normalize_target
 from utils.ui import ScanDashboard, collect_findings, findings_report, render_banner, render_findings, render_header
@@ -135,9 +136,13 @@ async def run_engine(target: str, stealth: bool, output_file: Optional[str], sel
     for notice in notices:
         console.print(notice)
 
+    # One shared context per scan: modules that need the same index page, JS
+    # files, subdomain list or DNS answers get them computed once. Lookups run
+    # on demand, so any subset of modules works on its own.
+    context = ScanContext(target, proxy=proxy, delay=delay, stealth=stealth)
     active_scanners = [
         (m, ALL_SCANNERS[m](target, stealth=stealth, proxy=proxy, delay=delay, wordlist=wordlist,
-                            github_token=github_token, shodan_key=shodan_key))
+                            github_token=github_token, shodan_key=shodan_key, context=context))
         for m in module_names
     ]
 

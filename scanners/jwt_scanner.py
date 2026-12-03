@@ -1,14 +1,11 @@
-import asyncio
 import re
 import base64
 import json
 import hmac
 import hashlib
 from datetime import datetime, timezone
-from urllib.parse import urljoin
 from core.base import BaseScanner
 from models.report import JwtResult
-from utils.client import AsyncClient
 from utils.domain import base_name
 
 JWT_PATTERN = re.compile(r'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*')
@@ -96,58 +93,32 @@ class JwtDecoder(BaseScanner):
         return entry
 
     async def execute(self) -> JwtResult:
-        # One pooled session for the index page and every JS file
-        async with AsyncClient(timeout=10, proxy=self.proxy) as client:
-            return await self._scan(client)
-
-    async def _scan(self, client: AsyncClient) -> JwtResult:
         print(f"[*] JwtDecoder: Hunting for embedded JWTs on {self.target}...")
 
-        base_url = f"https://{self.target}"
-
-        # 1. Fetch the main page (also gives us Set-Cookie headers for free)
-        status, data, main_headers = await client.fetch(base_url, return_type="text")
-        if status == 0 or status >= 400:
-            base_url = f"http://{self.target}"
-            status, data, main_headers = await client.fetch(base_url, return_type="text")
-
-        if not data:
+        # 1. The main page (also gives us Set-Cookie headers for free)
+        page = await self.ctx.index_page()
+        if page is None or not page.text:
             print(f"[-] JwtDecoder: Could not fetch main page for {self.target}. Aborting JWT scan.")
             return JwtResult(target_domain=self.target, js_files_scanned=0, tokens_found=0)
 
-        found_tokens = set(JWT_PATTERN.findall(data))
+        found_tokens = set(JWT_PATTERN.findall(page.text))
 
-        if main_headers:
+        if page.headers:
             try:
-                cookie_values = main_headers.getall("Set-Cookie", [])
+                cookie_values = page.headers.getall("Set-Cookie", [])
             except AttributeError:
-                single = main_headers.get("Set-Cookie", "")
+                single = page.headers.get("Set-Cookie", "")
                 cookie_values = [single] if single else []
             for cookie_value in cookie_values:
                 found_tokens.update(JWT_PATTERN.findall(cookie_value))
 
-        # 2. Discover and crawl referenced JS files (same pattern as JsAnalyzer)
-        script_pattern = re.compile(r'(?i)src=["\']([^"\']+\.js[^"\']*)["\']')
-        js_links = set(script_pattern.findall(data))
-
-        js_urls = set()
-        for link in js_links:
-            js_urls.add(urljoin(base_url, link))
-
-        if js_urls:
-            print(f"[*] JwtDecoder: Discovered {len(js_urls)} JS files. Commencing concurrent extraction...")
-            semaphore = asyncio.Semaphore(10)
-
-            async def scan_js_file(js_url: str):
-                async with semaphore:
-                    if self.delay > 0:
-                        await asyncio.sleep(self.delay)
-                    js_status, js_content, _ = await client.fetch(js_url, return_type="text", max_bytes=10_000_000)
-                    if js_status == 200 and js_content:
-                        found_tokens.update(JWT_PATTERN.findall(js_content))
-
-            tasks = [scan_js_file(url) for url in js_urls]
-            await asyncio.gather(*tasks)
+        # 2. The referenced JS files, downloaded once per scan by the shared context
+        bundle = await self.ctx.js_files()
+        if bundle.urls:
+            print(f"[*] JwtDecoder: Searching {len(bundle.contents)} of {len(bundle.urls)} JS files...")
+        for js_content in bundle.contents.values():
+            found_tokens.update(JWT_PATTERN.findall(js_content))
+        js_urls = bundle.urls
 
         # 3. Decode and analyze every unique token found
         decoded_tokens = []

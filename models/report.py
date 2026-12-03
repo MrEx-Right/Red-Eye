@@ -80,17 +80,22 @@ class SubdomainResult(ScanResult):
     target_domain: str
     discovered_subdomains: List[str]
     source: str
+    error: str = ""
 
     def title(self) -> str:
         return f"Source: {self.source}"
 
     def lines(self, full: bool = False) -> List[str]:
         out = [f"Target: {self.target_domain}"]
+        if self.error:
+            out.append(f"Lookup failed: {self.error}")
         out.append(f"Total Subdomains Found: {len(self.discovered_subdomains)}")
         out.extend(list_lines(self.discovered_subdomains, full))
         return out
 
     def summarize(self, flag: Flag) -> Tuple[str, str]:
+        if self.error and not self.discovered_subdomains:
+            return UNKNOWN, f"lookup failed — {self.error}"
         return INFO, plural(len(self.discovered_subdomains), "subdomain")
 
 
@@ -344,11 +349,15 @@ class TakeoverResult(ScanResult):
     target_domain: str
     vulnerable_subdomains: List[str]
     checked_cnames: int = 0
+    hosts_checked: int = 0
+    host_source: str = ""
 
     TITLE = "Subdomain Takeover"
 
     def lines(self, full: bool = False) -> List[str]:
         out = [f"Target: {self.target_domain}"]
+        if self.hosts_checked:
+            out.append(f"Hosts Checked: {self.hosts_checked}" + (f" ({self.host_source})" if self.host_source else ""))
         out.append(f"CNAME'd Subdomains Checked: {self.checked_cnames}")
         out.append(f"Status: {'VULNERABLE' if self.vulnerable_subdomains else 'Secure'}")
         out.extend(list_lines(self.vulnerable_subdomains, full))
@@ -358,6 +367,8 @@ class TakeoverResult(ScanResult):
         for sub in self.vulnerable_subdomains:
             flag(CRITICAL, f"Subdomain takeover: {sub}")
         summary = f"{plural(self.checked_cnames, 'CNAME')} checked"
+        if self.hosts_checked:
+            summary = f"{plural(self.hosts_checked, 'host')} · " + summary
         return (INFO if self.vulnerable_subdomains else OK), summary
 
 
@@ -673,6 +684,8 @@ class CdnBypassResult(ScanResult):
     cdn_edge_ips: List[str] = field(default_factory=list)
     confirmed_origin_ip: str = ""
     confirmed_via: str = ""
+    hosts_checked: int = 0
+    host_source: str = ""
 
     TITLE = "Origin IP / CDN Bypass Finder"
 
@@ -683,6 +696,8 @@ class CdnBypassResult(ScanResult):
             f"Behind CDN/WAF: {'Yes (' + self.cdn_indicator + ')' if self.behind_cdn else 'No'}",
             f"MX Host: {self.mx_hostname} -> {self.mx_ip}" + (" [Differs from main IP]" if self.mx_ip_differs else ""),
         ]
+        if self.hosts_checked:
+            out.append(f"Hosts Swept: {self.hosts_checked}" + (f" ({self.host_source})" if self.host_source else ""))
         if self.candidate_origin_ips:
             out.append(f"Candidate Origin IPs ({len(self.candidate_origin_ips)}):")
             out.extend(list_lines(self.candidate_origin_ips, full))

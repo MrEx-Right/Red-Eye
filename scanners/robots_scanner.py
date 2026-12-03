@@ -17,7 +17,7 @@ class RobotsScanner(BaseScanner):
         print(f"[*] RobotsScanner: Analyzing robots.txt and sitemaps for {self.target}...")
 
         async with AsyncClient(timeout=10, proxy=self.proxy) as client:
-            base_url = await client.detect_base_url(self.target)
+            base_url = await self.ctx.base_url()
             if not base_url:
                 print(f"[-] RobotsScanner: {self.target} is unreachable over HTTPS and HTTP. Skipping.")
                 return RobotsResult(target_domain=self.target, extracted_paths=[])
